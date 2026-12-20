@@ -10,7 +10,7 @@
  * 运行在 AWS 上，出门是独立 IP 池（不是 Cloudflare 的）✅
  *
  * 协议：POST JSON { u:目标URL, m:方法, h:请求头, b:base64请求体, r:是否跟随跳转 }
- *       返回 JSON { s:状态码, h:响应头, b:base64响应体 }
+ *       返回 JSON { s:状态码, h:响应头, sc:Set-Cookie 数组, b:base64响应体 }
  * 鉴权：请求头 x-upstream-auth（或 x-relay-key）= AUTH_KEY
  */
 
@@ -67,9 +67,16 @@ export const handler = async (event) => {
 
     const buf = Buffer.from(await resp.arrayBuffer());
     const outHeaders = {};
-    resp.headers.forEach((v, k) => { outHeaders[k] = v; });
+    resp.headers.forEach((v, k) => {
+      if (k.toLowerCase() === "set-cookie") return; // set-cookie 走 sc 数组，避免合并丢失
+      outHeaders[k] = v;
+    });
+    // 多条 Set-Cookie 必须原样分条带回（验证通过 Cookie 全靠它）
+    let sc = [];
+    if (typeof resp.headers.getSetCookie === "function") sc = resp.headers.getSetCookie();
+    else { const c = resp.headers.get("set-cookie"); if (c) sc = [c]; }
 
-    return json({ s: resp.status, h: outHeaders, b: buf.toString("base64") });
+    return json({ s: resp.status, h: outHeaders, sc, b: buf.toString("base64") });
   } catch (err) {
     return json({ e: String((err && err.message) || err) }, 500);
   }
